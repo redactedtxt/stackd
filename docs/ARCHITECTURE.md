@@ -7,23 +7,29 @@ maps to a question you might get asked.
 ┌─────────────────────────────────────────────────────────┐
 │  Pages (React Router)                                   │
 │  Onboarding · Home · Discover · AssetDetail · Activity  │
-│  Learn · Insights · StrategyLab · Profile               │
+│  Trade · Learn · Insights · StrategyLab · Profile       │
 ├─────────────────────────────────────────────────────────┤
 │  Shared components                                      │
 │  Layout · PriceChart · AllocationDonut · TradeSheet     │
 │  AssetRow · Sparkline · Slider · Toasts                 │
+│  trade/: CandleChart · OrderTicket · Blotter            │
 ├──────────────────────────┬──────────────────────────────┤
 │  Zustand stores          │  Pure libraries              │
 │  marketStore  (quotes)   │  market.ts    (simulation)   │
 │  portfolioStore (ledger) │  analytics.ts (metrics)      │
 │  userStore    (identity) │  format.ts    (display)      │
 │  toastStore   (notices)  │  rng.ts       (seeded PRNG)  │
-│                          │  indicators.ts (SMA/EMA/ATR) │
-│                          │  backtest.ts  (Strategy Lab) │
-│                          │   └─ runs in a Web Worker    │
+│  liveFeedStore (live     │  indicators.ts (SMA/EMA/ATR) │
+│    prices, Alpaca feed)  │  backtest.ts  (Strategy Lab) │
+│  dayTradeStore (USD day- │   └─ runs in a Web Worker    │
+│    trading account)      │  live/ (order engine, Alpaca │
+│                          │    client, candles, hours)   │
 ├──────────────────────────┴──────────────────────────────┤
 │  Static data: assets.ts · lessons.ts · news.ts ·        │
 │  badges.ts   +   localStorage (persistence)             │
+├─────────────────────────────────────────────────────────┤
+│  External (Trade screen only): Alpaca market data,      │
+│  REST + WebSocket, called straight from the browser     │
 └─────────────────────────────────────────────────────────┘
 ```
 
@@ -54,7 +60,7 @@ across sessions but feels live within one.**
 
 ## 2. State management (Zustand stores)
 
-Four small stores instead of one monolith — each with a single responsibility:
+Six small stores instead of one monolith — each with a single responsibility:
 
 | Store | Owns | Persisted? |
 | --- | --- | --- |
@@ -62,6 +68,8 @@ Four small stores instead of one monolith — each with a single responsibility:
 | `portfolioStore` | cash, holdings, **transaction log**, orders, alerts, watchlist, recurring plans, goals, settings | yes |
 | `userStore` | onboarding, risk profile, XP/level, streak, badges, lessons, theme | yes |
 | `toastStore` | ephemeral notifications | no |
+| `liveFeedStore` | real-time quotes and 1-minute candles for the Trade screen, feed status | settings only (keys, watchlist) |
+| `dayTradeStore` | the USD day-trading account: cash, positions, orders, executions | yes |
 
 Zustand was chosen over Redux (less boilerplate for this scale) and Context (no re-render
 storms — components subscribe to slices, e.g. one symbol's quote). The `persist` middleware
@@ -130,9 +138,72 @@ buy-and-hold. Four strategies: **buy & hold** (the benchmark), **DCA**, **trend 
   workers are unavailable. Because the engine is deterministic, the worker builds a copy of
   the price history identical to the main thread's.
 
-## 6. Tests & CI
+## 6. Live trading (`src/lib/live/`, `src/pages/Trade.tsx`)
 
-**Vitest** (`npm test`) covers every pure library with 47 tests:
+A desktop-broker-style day-trading screen with **real-time prices**, added on top of the
+simulator rather than replacing it.
+
+**Where prices come from** (`symbols.ts` → `sourceFor`):
+
+| Symbol | Source | Why |
+| --- | --- | --- |
+| Crypto (BTC, ETH, SOL, DOGE) | Alpaca, always | Alpaca's crypto data needs no API key, so it's live even on the public demo |
+| US stocks & ETFs | Alpaca if the user pasted keys, else the simulator | Stock data needs a (free) key; without one the screen still works |
+| XEQT | Simulator | TSX-listed; Alpaca covers US markets only |
+| Any other ticker | Alpaca only | Can be added to the watchlist once keys are connected |
+
+Every quote is badged LIVE or SIMULATED, so the two are never confused.
+
+**The feed** (`liveFeedStore.ts`) merges three paths into one quote + candle model:
+
+1. **WebSocket** (`alpaca.ts` → `AlpacaStream`) when keys exist: authenticates, subscribes to
+   trades, quotes and minute bars for the active symbols (watchlist + chart + positions +
+   working orders, max 30), resubscribes as that set changes, and reconnects with exponential
+   backoff. Errors that retrying can't fix (bad keys, the one-connection-per-account limit)
+   stop the retries instead of hammering the server.
+2. **REST polling** for crypto without keys: a snapshot every 2 seconds.
+3. **The simulator** for everything else: it reads the existing 3-second ticker in
+   `marketStore` and adds a synthetic bid/ask spread. Its chart is seeded from the
+   simulator's intraday path, so it looks like a real session.
+
+Busy symbols send many messages per second. Handlers write to module-level working copies,
+and a **250 ms flush** pushes one batch to React state and hands each changed quote to the
+order engine. That keeps rendering cheap without delaying fills noticeably.
+
+**Candles** (`candles.ts`): one 1-minute series per symbol. Each trade extends the current
+candle or opens the next; the exchange's official minute bar replaces our reconstruction when
+it arrives; 5m/15m are derived by `aggregate`, so timeframes can't disagree. History comes
+from Alpaca's bars endpoint (1 day for crypto, 4 days for stocks) and live candles are
+appended after it.
+
+**Order engine** (`orderEngine.ts`): pure functions over an immutable account, like the
+backtester. It models a cash account at a discount broker:
+
+- Market, limit, stop and stop-limit orders; DAY or GTC.
+- **Fills use the quote**: buys pay the ask, sells get the bid. A round trip with no price
+  move loses the spread, which is the first thing a new day trader learns.
+- Limits fill when the quote reaches them, at the quote (price improvement included). Stops
+  arm when the **last trade** crosses the stop, then act as market or limit orders.
+- Working buy orders reserve cash and working sells reserve shares (buying power).
+- Cash and shares are re-checked at fill time; an order that can no longer be covered is
+  rejected.
+- Long only. Stocks trade whole shares; crypto trades fractions.
+- `tradableBook` (`quotes.ts`) guards against bad IEX quotes (missing, crossed, or wider than
+  2%) by falling back to last ± 0.05% and marking the spread "est." in the UI.
+
+**Market hours** (`marketHours.ts`): converts to New York time with `Intl` (DST handled),
+then applies the regular session, pre/after-hours, a 2026–2027 holiday list and early closes.
+Live stocks fill only 9:30–16:00 ET; market orders are refused while closed; DAY orders
+belong to a session (one placed at 7 PM is for tomorrow) and expire at its close. Crypto and
+simulated symbols trade around the clock.
+
+**Scorecard** (`stats.ts`): every sell is a closed trade. Win rate, average win/loss, profit
+factor, expectancy and daily P&L answer the question the screen exists for: "can I actually
+day trade?"
+
+## 7. Tests & CI
+
+**Vitest** (`npm test`) covers every pure library with 84 tests:
 
 - `rng.test.ts`: FNV-1a against published test vectors, PRNG replayability, Gaussian mean/std.
 - `market.test.ts`: history length and spacing, ends exactly at the anchor price, identical
@@ -145,6 +216,14 @@ buy-and-hold. Four strategies: **buy & hold** (the benchmark), **DCA**, **trend 
   asset for sane metrics.
 - `analytics.test.ts`: the event-sourced replay (with faked time), valuation, diversification
   ordering, and `projectGrowth` against the closed-form annuity formula.
+- `live/orderEngine.test.ts`: bid/ask fills, price improvement, a round trip losing exactly
+  the spread, weighted cost basis and realized P&L, commissions, stops arming on the last
+  trade, a stop-limit gapping past its limit, time priority, buying power and share
+  reservations, long-only rules, cancel and DAY expiry.
+- `live/live.test.ts`: New York session phases across DST, weekends, holidays and early
+  closes; DAY-order session dates; candle building, late trades, official-bar overrides and
+  aggregation; Alpaca stream and snapshot parsing; the bad-quote fallback; source routing;
+  the scorecard math.
 
 Tests use hand-built price paths (`src/test/helpers.ts`) wherever possible, so expected values
 can be worked out on paper. **GitHub Actions** (`.github/workflows/ci.yml`) runs `npm ci`,
@@ -156,33 +235,38 @@ preset, `dist/`) and deploys `main` to production at
 server config is needed because the app is static and uses `HashRouter`, so there are no
 client-side routes for the host to rewrite.
 
-## 7. UI layer
+## 8. UI layer
 
 - **Mobile-first**: bottom tab bar under 640px (students live on phones), sidebar on desktop.
   One `Layout` component owns navigation plus app lifecycle (start ticker, record streak
-  visit, run catch-up events, sync theme class).
+  visit, run catch-up events, sync theme class, and start the live feed if day-trade orders
+  are working so they can fill on any page). The Trade route widens the layout to 1600px.
 - **Design system in Tailwind config**: `brand` (lime) + `ink` (deep indigo-black) palettes,
   Space Grotesk for display / Inter for body, reusable `.card` `.btn-*` `.chip-*` classes in
   `index.css`. Dark is the default; light mode works via a `dark` class toggle with a small
   set of override rules.
 - **Charts**: Recharts for the two heavyweight charts (price area chart, allocation donut).
   List-row sparklines are **hand-rolled SVG** — 30 Recharts instances in a list would be
-  wasteful; 30 `<path>` elements are free.
+  wasteful; 30 `<path>` elements are free. The Trade screen's **candlestick chart** is also
+  hand-rolled SVG (Recharts has no candlestick type): candles, volume pane, price axis,
+  last-price tag, crosshair OHLC readout, and lines for your average cost and working orders.
 - **Routing**: `HashRouter` so `dist/` works on any static host (GitHub Pages) without
   rewrite rules.
 
-## 8. Data model (`src/types.ts`)
+## 9. Data model (`src/types.ts`)
 
 One file holds every domain shape: `Asset`, `Quote`, `Transaction`, `Holding`, `LimitOrder`,
 `PriceAlert`, `RecurringPlan`, `Goal`, `Badge`, `Lesson`, `NewsItem`. TypeScript strict mode
 is on; the union type `TxType` ensures the activity feed, filters, and ledger logic stay in
 sync when a new transaction kind is added.
 
-## 9. What a production version would change
+## 10. What a production version would change
 
 Honest scope notes (good interview material):
 
-- Real market data via a quotes API + WebSocket; the simulation stays for "practice mode."
+- A small server holding one set of market-data keys, so users don't need their own Alpaca
+  account; paid full-market (SIP) data instead of IEX-only quotes.
+- Short selling, margin and the US pattern-day-trader rule on the Trade screen.
 - A backend (auth, Postgres ledger, order-matching service) replacing localStorage.
 - Decimal arithmetic (or integer cents) instead of floats for money.
 - Dividends quarterly on real ex-dates (compressed to monthly here so learners see the loop).

@@ -2,7 +2,8 @@
 
 > **Learn the market, build the bag.** A Wealthsimple-inspired investment app built for GenZ
 > students: trade a curated universe of stocks, ETFs, and crypto with $10,000 of practice money,
-> live simulated prices, and a financial-literacy Learn hub — no API keys, no backend, no real risk.
+> live simulated prices, a day-trading screen with **real-time prices**, and a financial-literacy
+> Learn hub — no backend, no real risk.
 
 **▶ Live demo: [stackd-phi.vercel.app](https://stackd-phi.vercel.app)**
 
@@ -16,7 +17,7 @@ Stackd is a **paper-trading simulator** with the feature depth of a real retail 
 | --- | --- |
 | **Basic** | Onboarding with a risk-tolerance quiz · portfolio dashboard with live value & performance chart (1D–5Y) · buy/sell with **fractional shares** · watchlist · asset pages with charts, 52-week stats & news · full transaction history · deposits |
 | **Intermediate** | **Limit orders** that fill on live ticks · **price alerts** · **recurring auto-invest** (dollar-cost averaging that catches up while you're away) · **dividends** with **DRIP** auto-reinvest · **round-ups** (spare-change sweeps into an ETF) · allocation donuts by holding & sector · light/dark theme |
-| **Advanced** | Deterministic **GBM market simulation engine** (5-year price histories generated backward from realistic anchors) · **event-sourced performance chart** (portfolio value on any past day is reconstructed by replaying the transaction log) · **diversification score** heuristic · **Strategy Lab backtester** (buy & hold, DCA, trend following, EMA crossover with ATR trailing stops; Sharpe, drawdown, CAGR, win rate; no look-ahead bias; runs in a Web Worker) · compound-growth "Future You" calculator · gamification (XP, levels, streaks, 10 badges) · 12-lesson Learn hub with quizzes |
+| **Advanced** | Deterministic **GBM market simulation engine** (5-year price histories generated backward from realistic anchors) · **event-sourced performance chart** (portfolio value on any past day is reconstructed by replaying the transaction log) · **diversification score** heuristic · **Strategy Lab backtester** (buy & hold, DCA, trend following, EMA crossover with ATR trailing stops; Sharpe, drawdown, CAGR, win rate; no look-ahead bias; runs in a Web Worker) · **Day Trade screen** with real-time Alpaca data over WebSocket (candlestick chart, market / limit / stop / stop-limit orders filled at the bid/ask, NYSE hours, positions & P&L, a day-trading scorecard) · compound-growth "Future You" calculator · gamification (XP, levels, streaks, 10 badges) · 12-lesson Learn hub with quizzes |
 
 The GenZ-student positioning is deliberate and runs through everything: the asset universe
 (Spotify, Duolingo, Roblox, Chipotle…, each with a "why students care" blurb), a "Student Life 🎒"
@@ -27,11 +28,14 @@ discover shelf, TFSA framing, casual copy, Duolingo-style streaks, and a dark-fi
 ```bash
 npm install
 npm run dev      # → http://localhost:5173
-npm test         # 47 Vitest unit tests (simulation, indicators, backtester, analytics)
+npm test         # 84 Vitest unit tests (simulation, indicators, backtester, analytics, order engine, live data)
 npm run build    # type-checks & produces dist/ (deployable to any static host)
 ```
 
-No environment variables, no accounts, no API keys. Everything persists to `localStorage`.
+No environment variables, no accounts, no API keys required. Everything persists to
+`localStorage`. Crypto on the Trade screen is live out of the box; for real-time **stock**
+prices, paste free [Alpaca](https://alpaca.markets) paper-trading keys into the Trade screen's
+Data panel (they're stored only in your browser).
 
 **Deployment:** hosted on Vercel, connected to this GitHub repo. Every push to `main` deploys
 to production, and every pull request gets its own preview URL. GitHub Actions runs the tests
@@ -51,7 +55,10 @@ and the build on the same pushes and PRs.
 4. **Strategy Lab** ([src/lib/backtest.ts](src/lib/backtest.ts)) — replays trading rules
    bar-by-bar over the same histories, filling signals on the next bar (no look-ahead), and
    scores them against buy-and-hold. Runs in a Web Worker so sliders stay smooth.
-5. **UI** — React + Tailwind, mobile-first with a bottom tab bar, sidebar on desktop.
+5. **Day Trade** ([src/lib/live/](src/lib/live/)) — real-time quotes from Alpaca (WebSocket
+   when you've added keys, REST polling for keyless crypto, the simulator as a fallback) feed a
+   candlestick chart and a pure order engine that fills at the bid/ask and follows NYSE hours.
+6. **UI** — React + Tailwind, mobile-first with a bottom tab bar, sidebar on desktop.
 
 Full details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
 feature-by-feature walkthrough: [docs/FEATURES.md](docs/FEATURES.md) ·
@@ -65,15 +72,17 @@ why each decision was made: [docs/DECISIONS.md](docs/DECISIONS.md)
 - **Tailwind CSS 3** — custom design system (brand lime + ink palette, Space Grotesk / Inter)
 - **Recharts** — area, line & donut charts; hand-rolled SVG sparklines for list rows
 - **Web Worker** — backtests run off the main thread
+- **Alpaca market data** — REST + WebSocket, called straight from the browser (no proxy)
 - **Vitest** + **GitHub Actions** — unit tests and a test + build check on every push and PR
 
 ## Screens
 
 Onboarding (risk quiz) → Home (portfolio) → Discover (search, movers, news) → Asset detail
-(chart, stats, trade, alerts, auto-invest) → Activity (ledger) → Learn (lessons + quizzes) →
+(chart, stats, trade, alerts, auto-invest) → Day Trade (live chart, order ticket, blotter, scorecard) → Activity (ledger) → Learn (lessons + quizzes) →
 Insights (allocation, diversification, projections) → Strategy Lab (backtests) → Profile (badges, goals, settings).
 
 ## Disclaimers
 
-All prices, news headlines, and fundamentals are **simulated**. This is an educational
-portfolio project — not a brokerage, not financial advice.
+Prices are **simulated** everywhere except the Day Trade screen, which shows real market data
+where it's badged LIVE. News headlines and fundamentals are simulated. Every trade is paper
+money. This is an educational portfolio project — not a brokerage, not financial advice.

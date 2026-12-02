@@ -12,6 +12,55 @@ The "why" behind the choices — the answers to "why did you do it this way?" in
 3. **It fits the product.** The app *is* a paper-trading simulator for students — simulated
    prices are the honest framing, and every screen discloses it.
 
+The simulator is still the default everywhere. Real data was added later for one job only,
+practising day trading, where fake prices would make the practice meaningless (next section).
+
+## Why add real prices for day trading, and only on the Trade screen?
+
+Investing practice works fine on a simulator: the lessons (diversify, DCA, don't panic-sell)
+don't depend on what NVDA did today. Day trading is different. The whole skill is reading
+real intraday price action, so practising on a random walk would only teach you to predict
+noise. So the Trade screen uses real prices, and the rest of the app keeps the simulator,
+which still needs no setup and keeps its deterministic histories.
+
+## Why Alpaca, with the user's own keys?
+
+- **Browser-friendly**: its data API allows cross-origin requests (checked with a preflight
+  before building), so the app stays a static site with no proxy.
+- **Free real-time data** with a WebSocket stream, plus minute-bar history for the chart.
+  (Finnhub's free tier streams prices but no longer includes candles.)
+- **Crypto needs no key**, so the public demo has genuinely live BTC/ETH for every visitor.
+- **Bring your own key** for stocks: a static site can't hide a shared key, so each user
+  pastes their own free paper-account keys. They're stored only in that browser. Without
+  keys, stocks fall back to the simulator and the screen still works.
+
+## Why a separate day-trading account?
+
+The main account is in CAD, priced by the simulator, and its performance chart rebuilds
+history by replaying trades against simulated closes. Real-time USD fills would break all
+three. A separate `dayTradeStore` (USD, resettable, its own scorecard) keeps both models
+correct and matches how brokers separate account types.
+
+## Why fill at the bid/ask instead of the last price?
+
+Filling at the last trade makes every round trip free, which is exactly the wrong lesson for
+day trading: the spread is a cost you pay on every trade, and it eats most beginners'
+profits. Buys pay the ask and sells get the bid, so a buy and immediate sell shows a small
+loss. Paper fills are still kinder than real ones (no queue, no market impact), and the
+scorecard says so.
+
+## Why long-only, whole shares, and no margin?
+
+Shorting and margin add borrow rules, margin calls and the pattern-day-trader rule. Each is
+real, but together they'd double the engine for a feature most students shouldn't start
+with. Whole shares match how most brokers handle stock orders; crypto stays fractional.
+
+## Why a hand-drawn candlestick chart?
+
+Recharts has no candlestick type, and a trading chart needs things a general library makes
+awkward: lines for your average cost and working orders, a price tag on the axis, and an OHLC
+crosshair. About 200 lines of SVG does all of it with no new dependency.
+
 ## Why generate price history backward from today?
 
 Forward GBM from a 2021 price ends wherever the random walk lands — "today's" AAPL could be
@@ -121,14 +170,21 @@ can rebuild price history itself instead of having it sent over.
 ## Why Vitest?
 
 It reuses the Vite config and TypeScript setup with nothing extra (no Babel or ts-jest), runs
-the 47-test suite in about a second, and has a Jest-compatible API. The tested code is pure,
+the 84-test suite in a couple of seconds, and has a Jest-compatible API. The tested code is pure,
 so the tests run in plain Node with no DOM emulation.
 
 ## Known trade-offs (honest list)
 
 - **Float money math**: fine for a simulator; real money needs integer cents or decimals.
-- **Prices tick 24/7, weekends included**: market-hours logic would add realism but complicate
-  every history/chart function for little demo value; crypto trades 24/7 anyway.
+- **Simulated prices tick 24/7, weekends included**: market-hours logic would complicate
+  every history/chart function for little demo value. The Trade screen does follow real NYSE
+  hours for live stocks, with a holiday list that runs to the end of 2027 and needs a yearly
+  update.
+- **IEX-only stock data**: Alpaca's free feed covers one exchange, so quotes can be wider than
+  the full market and quiet stocks trade rarely. The order engine falls back to an estimated
+  spread when the quote looks wrong, and the UI marks it.
+- **Alpaca's crypto prices** come from Alpaca's own venue, which trades rarely, so the screen
+  prices crypto at the bid/ask midpoint when the quote is fresher than the last trade.
 - **Unit tests only**: the pure libraries are covered by Vitest and CI. React components
   have no tests yet; component and end-to-end tests are the next layer.
 - **Backtester simplifications**: all-in/all-out sizing, close-only data (approximate ATR),
