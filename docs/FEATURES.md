@@ -94,6 +94,33 @@ Scholar badge.
   compound-growth projection chart, with the punchline split of "you invested X, compounding
   added Y" — the single most persuasive visual for a student audience.
 
+## Day Trade — `src/pages/Trade.tsx`
+
+Engine: `src/lib/live/` (order engine, Alpaca client, candles, market hours, scorecard). Data:
+`src/stores/liveFeedStore.ts`. Account: `src/stores/dayTradeStore.ts`. See ARCHITECTURE §6.
+
+- **Account bar**: equity, cash, buying power (cash minus what working buy orders reserve),
+  open P&L, realized today, and change since the last reset. A separate **$25,000 USD paper
+  account**, not the main practice portfolio.
+- **Data button**: shows feed status (streaming / refreshing / simulated / error) and opens
+  the panel for pasting free Alpaca keys to make stock prices real-time.
+- **Watchlist**: live and simulated dots, day change, add any ticker (non-Stackd tickers need
+  keys), remove on hover. Becomes a grid on smaller screens.
+- **Quote header**: last, change, bid × size, ask × size, spread (marked "est." when the
+  exchange quote is unusable), open, high/low, volume, a LIVE · IEX / LIVE / SIMULATED badge,
+  and the session state ("After hours · orders work from Thu 9:30 AM ET").
+- **Candlestick chart**: 1m / 5m / 15m, volume pane, crosshair OHLC readout, last-price tag,
+  dashed line at your average cost, lines at your working limit and stop prices.
+- **Order ticket**: buy/sell, market / limit / stop / stop-limit with a one-line explanation
+  of each, quantity with Max, Bid / Mid / Ask buttons to price limits, DAY or GTC (crypto is
+  GTC only), estimated cost and buying power, then a **review step** before sending.
+- **Blotter**: Positions (with one-click Close that pre-fills a sell), Orders (cancel one or
+  all; filled, expired and rejected history), today's Executions with realized P&L, and the
+  **Scorecard**: win rate, average win vs loss, profit factor, expectancy, green/red days, a
+  daily P&L bar chart, commission setting, and account reset.
+- Fills show a toast and award a little XP. Working orders keep filling while you browse
+  other pages.
+
 ## Strategy Lab — `src/pages/StrategyLab.tsx`
 
 Engine: `src/lib/backtest.ts` + `src/lib/indicators.ts`, run in `src/workers/backtest.worker.ts`.
